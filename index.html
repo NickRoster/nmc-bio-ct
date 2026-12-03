@@ -357,6 +357,10 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Download Program Compare
       </button>
+      <button class="btn" style="background:#c0392b;color:#fff;margin-left:auto" onclick="clearAllSubmissions()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+        Clear All Submissions
+      </button>
     </div>
   </div>
 
@@ -996,6 +1000,20 @@ function downloadRoster() {
 }
 
 // ── Coordinator view ──────────────────────────────────────────────────────────
+function clearAllSubmissions() {
+  const pw = prompt('Enter Coordinator password to clear all submissions:');
+  if (pw === null) return;
+  if (pw !== COORD_PASSWORD) {
+    alert('Incorrect password. No data was cleared.');
+    return;
+  }
+  if (!confirm('This will permanently delete ALL submitted course data. Are you sure?')) return;
+  submittedCourses = [];
+  try { localStorage.removeItem('nmc_ct_submissions'); } catch(e) {}
+  renderCoordView();
+  alert('All submissions cleared.');
+}
+
 function renderCoordView() {
   if (!submittedCourses.length) {
     document.getElementById('coord-empty').classList.remove('hidden');
