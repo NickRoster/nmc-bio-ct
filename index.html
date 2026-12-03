@@ -405,9 +405,18 @@ const NORMS = {
 
 // ── Answer key (Scanned / letter-response format) ─────────────────────────────
 // 76 entries, one per question Q1–Q76. SKIP items have null.
-// ANSWER KEY PLACEHOLDER — replace with verified Cornell CTT Level X key (A/B/C only)
-// Do not use this app's scanned mode until the correct key is entered here.
-const ANSWER_KEY = new Array(76).fill(null); // must be populated before use
+// Cornell CTT Level X answer key — Table 2, Cornell Manual 5th Ed.
+// Index 0–75 = Items 1–76. Skip items (0,1,25,50,65) are null — not scored.
+const ANSWER_KEY = [
+  null, null, 'A',  'B',  'C',  'A',  'A',  'C',  'B',  'B',  // 1–10
+  'A',  'A',  'A',  'B',  'B',  'B',  'B',  'B',  'A',  'A',  // 11–20
+  'B',  'C',  'C',  'B',  'C',  null, 'A',  'A',  'B',  'B',  // 21–30
+  'B',  'B',  'C',  'C',  'C',  'A',  'C',  'B',  'A',  'A',  // 31–40
+  'B',  'A',  'A',  'B',  'B',  'A',  'B',  'B',  'A',  'B',  // 41–50
+  null, 'A',  'B',  'B',  'A',  'B',  'C',  'C',  'A',  'A',  // 51–60
+  'C',  'C',  'A',  'C',  'C',  null, 'A',  'A',  'B',  'C',  // 61–70
+  'B',  'C',  'A',  'B',  'A',  'B',                           // 71–76
+];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function zScore(mean, sec, n) {
