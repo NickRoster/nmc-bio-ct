@@ -308,6 +308,22 @@
     </div>
 
   </div><!-- /results-section -->
+
+  <div class="card" id="ro-card">
+    <h2>Program Reports (read-only)</h2>
+    <p style="color:var(--muted);font-size:.88rem;margin-bottom:12px">Class-level averages submitted by faculty. No student data is stored or shown here.</p>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <label style="margin:0">Term:</label>
+      <select id="ro-term" style="width:auto" onchange="renderReadOnly()"></select>
+      <button class="btn btn-outline" style="padding:4px 12px" onclick="loadReadOnly()">Refresh</button>
+      <span id="ro-status" style="color:var(--muted);font-size:.8rem"></span>
+    </div>
+    <div class="section-title">Term Comparison</div>
+    <div id="ro-term-table"></div>
+    <div class="section-title" style="margin-top:18px">Program Comparison (all terms)</div>
+    <div id="ro-prog-table"></div>
+  </div>
+
 </div><!-- /instructor-view -->
 
 <!-- ══════════════════════════════════════════════════════════════════
@@ -331,8 +347,8 @@
 <div id="coordinator-view" class="container hidden">
 
   <div class="card">
-    <h2>Submitted Courses</h2>
-    <div id="coord-empty" class="alert alert-info">No courses submitted yet this session.</div>
+    <h2>Courses Included in Reports</h2>
+    <div id="coord-empty" class="alert alert-info">No courses submitted yet this session — historical results are shown below.</div>
     <div id="coord-courses" class="hidden">
       <table class="coord-table" id="coord-course-table">
         <thead>
@@ -351,14 +367,20 @@
         <tbody id="coord-tbody"></tbody>
       </table>
     </div>
-    <div class="btn-row" style="margin-top:16px">
+    <div style="margin-top:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <label style="margin:0">Term for Term Compare:</label>
+      <select id="cmp-term" style="width:auto" onchange="renderTermComparePreview()"></select>
+      <span style="color:var(--muted);font-size:.8rem">Program Compare always includes every term shown above.</span>
+      <button class="btn btn-outline" style="padding:4px 12px" onclick="refreshCoord()">Refresh from sheet</button>
+    </div>
+    <div class="btn-row" style="margin-top:12px">
       <button class="btn btn-primary" onclick="buildTermCompare()">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Download Term Compare
+        Term Compare (Excel)
       </button>
       <button class="btn btn-navy" onclick="buildProgramCompare()">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Download Program Compare
+        Program Compare (Excel)
       </button>
       <button class="btn" style="background:#c0392b;color:#fff;margin-left:auto" onclick="clearAllSubmissions()">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
@@ -506,50 +528,88 @@ function parseCanvas(text) {
 }
 
 // ── Scanned CSV parser ────────────────────────────────────────────────────────
-// Expects: col0=ID (or col1), one column of responses like "ABCDE" or individual cols
-// Two sub-formats handled:
-//   (a) Single response string column: "AABCDEABC..."
-//   (b) One letter per column
+// Accepts: one row per student = ID + 76 letter responses (A/B/C), optionally
+// preceded by a header row or an "Answer" key row. Also accepts a single
+// concatenated response string. Extra ID/name columns before the responses are
+// tolerated (the response block is located by content, not by a fixed column).
+// Blank answers and multi-marked answers (e.g. "BC") score as incorrect.
 function parseScanned(text) {
-  const rows = csvParse(text);
-  if (rows.length < 2) throw new Error('CSV appears empty.');
+  const rows = csvParse(text).filter(r => r.some(c => c.trim()));
+  if (rows.length < 1) throw new Error('CSV appears empty.');
 
+  const warnings = [];
   const students = [];
-  for (let r = 1; r < rows.length; r++) {
-    const row = rows[r];
-    if (!row.some(c => c.trim())) continue;
+  const seen = new Set();
+  let keyRows = 0, skippedRows = 0;
+  const OK = /^[A-C]{0,3}$/;                 // single letter, blank, or multi-mark
 
-    const sid = row[0]?.trim() || row[1]?.trim();
-    if (!sid) continue;
+  const scoredIdx = [];
+  for (let i = 0; i < 76; i++) if (!SKIP_IDX.has(i) && ANSWER_KEY[i]) scoredIdx.push(i);
 
-    let responses;
-    // Try: is second column a long string of letters?
-    const col1 = (row[1] ?? '').trim().toUpperCase();
-    if (col1.length >= 50 && /^[A-C\s]+$/.test(col1)) {
-      // Format (a): concatenated response string
-      responses = col1.replace(/\s/g, '').split('');
-    } else {
-      // Format (b): one letter per column, starting at col 1 or 2
-      const start = /^\d+$/.test(row[0]) ? 1 : 2;
-      responses = row.slice(start).map(c => c.trim().toUpperCase());
+  rows.forEach((row, ri) => {
+    const cells = row.map(c => c.trim().toUpperCase());
+    const id0 = (row[0] || '').trim();
+
+    // Answer-key row (e.g. first cell "Answer")
+    if (/^(answer|answers|key|answer key)$/i.test(id0)) {
+      keyRows++;
+      const diffs = scoredIdx.filter(i => cells[1 + i] && cells[1 + i] !== ANSWER_KEY[i]).length;
+      if (diffs) warnings.push(`The key row in this file differs from the built-in Cornell key on ${diffs} item(s); the built-in key was used.`);
+      return;
     }
 
-    // Pad / trim to 76
-    while (responses.length < 76) responses.push('');
-    responses = responses.slice(0, 76);
+    // Format (a): one concatenated response string
+    let responses = null, idCell = id0;
+    for (let c = 1; c < Math.min(cells.length, 5) && !responses; c++) {
+      const cand = cells[c].replace(/\s/g, '');
+      if (cand.length >= 70 && /^[A-C]+$/.test(cand)) {
+        responses = cand.split(''); idCell = (row.slice(0, c).find(x => x.trim()) || '').trim();
+      }
+    }
 
-    // Score against key
-    const itemScores = responses.map((r, idx) => {
+    // Format (b): one response per column — locate the 76-column block by content
+    // (choose the start column whose block has the most valid A/B/C/blank cells)
+    if (!responses) {
+      let best = null;
+      for (let start = 1; start <= 4; start++) {
+        const blk = cells.slice(start, start + 76);
+        if (blk.length < 60) break;
+        const valid = blk.filter(x => OK.test(x)).length;
+        const filled = blk.filter(x => x !== '').length;
+        if (valid >= blk.length * 0.95 && filled >= 30 && (!best || valid > best.valid)) best = { start, blk, valid };
+      }
+      if (best) {
+        responses = best.blk.slice(); while (responses.length < 76) responses.push('');
+        idCell = (row.slice(0, best.start).find(x => x.trim()) || '').trim();
+      }
+    }
+
+    if (!responses || !idCell) {
+      if (ri === 0 && !students.length) return;       // header row
+      skippedRows++; return;
+    }
+
+    let blanks = 0, multi = 0, invalid = 0;
+    const itemScores = responses.slice(0, 76).map((r, idx) => {
       if (SKIP_IDX.has(idx)) return 0;
       const key = ANSWER_KEY[idx];
       if (!key) return 0;
-      // Reject double-letters (ambiguous marks)
-      if (r.length > 1) return 0;
+      if (r === '') { blanks++; return 0; }
+      if (r.length > 1) { multi++; return 0; }
+      if (!/^[A-C]$/.test(r)) { invalid++; return 0; }
       return r === key ? 1 : 0;
     });
 
-    students.push(scoreStudent(sid, itemScores));
-  }
+    if (seen.has(idCell)) warnings.push(`Duplicate student ID ${idCell} — both rows were kept; check the file.`);
+    seen.add(idCell);
+    if (blanks + multi + invalid >= 8) warnings.push(`${idCell}: ${blanks} blank, ${multi} multi-marked, ${invalid} unreadable answers (all scored incorrect).`);
+    students.push(scoreStudent(idCell, itemScores));
+  });
+
+  if (!students.length) throw new Error('No student rows found. Expected: student ID followed by 76 letter responses (A, B or C) per row.');
+  if (students.every(s => s.total === 0)) throw new Error('Every student scored 0 — the responses do not look like A/B/C answers in the expected columns. Please check the file layout.');
+  if (skippedRows) warnings.push(`${skippedRows} row(s) could not be read as student responses and were skipped.`);
+  students.warnings = warnings;
   return students;
 }
 
@@ -634,6 +694,12 @@ window.ScoringEngine = {
 
 const SE = window.ScoringEngine;
 
+// ── Shared data service ───────────────────────────────────────────────────────
+// Paste the deployed Google Apps Script web-app URL between the quotes (see SETUP.md).
+// Leave empty to run without a shared sheet (submissions then last for this session only).
+const API_URL = 'https://script.google.com/macros/s/AKfycby05K_whPkoppsBtWSd6L_Riksfo5pJGQnNPVLPaxex3D1juegCptP_rfv25ixlDFBtMw/exec';
+let adminKey = '';
+
 // ── State ─────────────────────────────────────────────────────────────────────
 let currentDataType = 'canvas';
 let currentStudents = [];
@@ -661,16 +727,28 @@ function switchRole() {
   }
 }
 
-function coordLogin() {
+async function coordLogin() {
   const pw = document.getElementById('coord-pw').value;
-  if (pw === COORD_PASSWORD) {
+  const err = document.getElementById('login-err');
+  err.textContent = '';
+  let ok = false;
+  if (API_URL) {
+    try {
+      const j = await apiRaw({ action: 'auth', key: pw });
+      ok = !!j.ok;
+      if (ok) { adminKey = pw; await apiLoad(); }
+    } catch (e) { err.textContent = 'Could not reach the shared sheet: ' + e.message; return; }
+  } else {
+    ok = (pw === COORD_PASSWORD);
+  }
+  if (ok) {
     isCoordinator = true;
     document.getElementById('coord-login').classList.add('hidden');
     document.getElementById('coordinator-view').classList.remove('hidden');
-    document.querySelector('.role-pill').textContent = 'Switch to Instructor ▾';
+    document.querySelector('.role-pill').textContent = 'Switch to Instructor \u25BE';
     renderCoordView();
   } else {
-    document.getElementById('login-err').textContent = 'Incorrect password.';
+    err.textContent = API_URL ? 'Incorrect admin key.' : 'Incorrect password.';
   }
 }
 
@@ -713,7 +791,9 @@ function handleFile(file) {
       if (currentStudents.length === 0) throw new Error('No student records found in this file.');
 
       currentStats = SE.classStats(currentStudents);
-      showUploadStatus('ok', `✓ ${currentStudents.length} students loaded from ${file.name}`);
+      const esc = t => String(t).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+      const warns = (currentStudents.warnings || []).map(w => '<br>\u26A0 ' + esc(w)).join('');
+      showUploadStatus(warns ? 'warn' : 'ok', `✓ ${currentStudents.length} students loaded from ${esc(file.name)}` + warns);
       renderResults();
     } catch (err) {
       showUploadStatus('warn', '⚠ ' + err.message);
@@ -869,140 +949,47 @@ function submitToCoordinatorPrompt() {
   submitToCoordinator();
 }
 
-function submitToCoordinator() {
+async function submitToCoordinator() {
   if (!currentStudents.length) return;
   const { course, section, instructor, term } = currentMeta;
-  const label = [course, section, instructor, term].filter(Boolean).join(' — ');
-  const st = currentStats.stats;
-
-  // Avoid duplicate submissions
-  const dup = submittedCourses.findIndex(c => c.label === label);
+  const label = [course, section, instructor, term].filter(Boolean).join(' \u2014 ');
+  // Class-level numbers only \u2014 no student IDs or individual scores leave this browser.
   const entry = {
     label, course, section, instructor, term,
     n: currentStats.n,
-    s1: currentStats.stats.s1.mean,
-    s2: currentStats.stats.s2.mean,
-    s3: currentStats.stats.s3.mean,
-    s4: currentStats.stats.s4.mean,
-    total: currentStats.stats.total.mean,
+    s1: currentStats.means.s1, s2: currentStats.means.s2, s3: currentStats.means.s3,
+    s4: currentStats.means.s4, total: currentStats.means.total,
   };
-  if (dup >= 0) {
-    submittedCourses[dup] = entry;
-  } else {
-    submittedCourses.push(entry);
+  if (API_URL) {
+    try {
+      const r = await apiPost({ action: 'submit', entry });
+      alert(`"${label}" submitted${r.replaced ? ' (replaced your earlier submission for this course)' : ''}.\nOnly class averages were sent \u2014 no student data.`);
+      loadReadOnly();
+    } catch (e) {
+      alert('Could not submit: ' + e.message + '\nPlease check your internet connection and try again.');
+    }
+    return;
   }
-
-  alert(`"${label}" submitted to Coordinator view.`);
+  const dup = submittedCourses.findIndex(c => c.label === label);
+  if (dup >= 0) submittedCourses[dup] = entry; else submittedCourses.push(entry);
+  alert(`"${label}" submitted to Coordinator view (this session only \u2014 no shared sheet is connected).`);
+  renderReadOnly();
 }
 
 // ── Coordinator view ──────────────────────────────────────────────────────────
-function clearAllSubmissions() {
-  const pw = prompt('Enter Coordinator password to clear all submissions:');
-  if (pw === null) return;
-  if (pw !== COORD_PASSWORD) {
-    alert('Incorrect password. No data was cleared.');
-    return;
-  }
-  if (!confirm('This will permanently delete ALL submitted course data. Are you sure?')) return;
-  submittedCourses = [];
-  try { localStorage.removeItem('nmc_ct_submissions'); } catch(e) {}
-  renderCoordView();
-  alert('All submissions cleared.');
-}
-
-function renderCoordView() {
-  if (!submittedCourses.length) {
-    document.getElementById('coord-empty').classList.remove('hidden');
-    document.getElementById('coord-courses').classList.add('hidden');
-    return;
-  }
-  document.getElementById('coord-empty').classList.add('hidden');
-  document.getElementById('coord-courses').classList.remove('hidden');
-
-  const tbody = document.getElementById('coord-tbody');
-  tbody.innerHTML = '';
-  submittedCourses.forEach((c, i) => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td class="left">${c.label}</td>
-      <td>${c.term}</td>
-      <td>${c.n}</td>
-      <td>${c.s1}</td>
-      <td>${c.s2}</td>
-      <td>${c.s3}</td>
-      <td>${c.s4}</td>
-      <td>${c.total}</td>
-      <td><button class="btn btn-outline" style="padding:3px 10px;font-size:.78rem" onclick="removeSubmitted(${i})">Remove</button></td>
-    `;
-    tbody.appendChild(tr);
-  });
-
-  renderTermComparePreview();
-}
-
-function removeSubmitted(i) {
-  submittedCourses.splice(i, 1);
-  renderCoordView();
-}
-
-function renderTermComparePreview() {
-  const div = document.getElementById('term-compare-preview');
-  if (!submittedCourses.length) {
-    div.innerHTML = '<p style="color:var(--muted);font-size:.88rem">Submit courses above to populate.</p>';
-    return;
-  }
-
-  const rows = submittedCourses.map(c => {
-    const zTotal = SE.zScore(c.total, 'total', c.n);
-    const zCl = SE.zClass(zTotal);
-    return `<tr>
-      <td class="left">${c.label}</td>
-      <td>${c.n}</td>
-      <td>${c.s1}</td>
-      <td>${c.s2}</td>
-      <td>${c.s3}</td>
-      <td>${c.s4}</td>
-      <td>${c.total}</td>
-      <td class="${zCl}">${SE.fmtZ(zTotal)}</td>
-      <td class="${zCl}">${SE.zBand(zTotal)}</td>
-    </tr>`;
-  }).join('');
-
-  div.innerHTML = `
-    <table class="coord-table">
-      <thead><tr>
-        <th class="left">Course</th>
-        <th>N</th>
-        <th>Sec I</th>
-        <th>Sec II</th>
-        <th>Sec III</th>
-        <th>Sec IV</th>
-        <th>Total</th>
-        <th>Total Z</th>
-        <th>Band</th>
-      </tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
-    <p class="norm-ref">Norm: Cornell UG Metasummary Table 4b. Full Excel download includes all section Z-scores and CT rubric columns.</p>
-  `;
-}
-
-function buildTermCompare() {
-  if (!submittedCourses.length) { alert('No courses submitted yet.'); return; }
-  let csv = 'Course,N,Sec I Mean,Sec I Z,Sec II Mean,Sec II Z,Sec III Mean,Sec III Z,Sec IV Mean,Sec IV Z,Total Mean,Total Z,CT1&4,CT2,CT3,CT4,CT5\n';
-  submittedCourses.forEach(c => {
-    const z = sec => SE.fmtZ(SE.zScore(c[sec], sec, c.n));
-    const rb = sec => SE.rubric(c[sec], sec);
-    csv += `"${c.label}",${c.n},${c.s1},${z('s1')},${c.s2},${z('s2')},${c.s3},${z('s3')},${c.s4},${z('s4')},${c.total},${z('total')},${rb('s2')},${rb('s3')},${rb('s4')},${rb('s2')},${rb('s1')}\n`;
-  });
-  // Norm row
-  csv += `"Cornell UG Norm Mean",—,16.26,—,16.75,—,9.03,—,6.37,—,48.4,—,—,—,—,—,—\n`;
-  downloadText(csv, 'NMC_Biology_CT_Term_Compare.csv', 'text/csv');
-}
-
-function buildProgramCompare() {
-  if (!submittedCourses.length) { alert('No courses submitted yet.'); return; }
-  buildTermCompare(); // same data, labeled differently
+async function clearAllSubmissions() {
+  if (!confirm('This will permanently delete ALL submitted course data (historical rows are kept). Are you sure?')) return;
+  try {
+    if (API_URL) { await apiPost({ action: 'clearAll', key: adminKey }); await apiLoad(); }
+    else {
+      const pw = prompt('Enter Coordinator password to clear all submissions:');
+      if (pw === null) return;
+      if (pw !== COORD_PASSWORD) { alert('Incorrect password. No data was cleared.'); return; }
+      submittedCourses = [];
+    }
+    renderCoordView();
+    alert('All submissions cleared.');
+  } catch (e) { alert('Could not clear: ' + e.message); }
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
@@ -1381,6 +1368,303 @@ async function downloadRoster() {
                 rptBaseName(currentMeta) + '_Roster.xlsx');
   } catch (e) { alert('Could not build the roster: ' + e.message); }
 }
+
+
+// ── Administrative reports: Term Compare + Program Compare (Excel) ────────────
+// Matches the v9 (term) and v12 (program) layouts. Class-level numbers only.
+
+// Historical course results built into the app (from the v8 / v11 reports).
+// A submitted course with the same course/term (and instructor/section, where
+// known) automatically replaces its historical row.
+let BASELINE_COURSES = [
+  { course: 'BIO 115', section: '', instructor: '', term: 'Spring 2026', label: 'BIO 115 — Spring 2026', n: 18, s1: 16.33, s2: 14.78, s3: 9.78, s4: 5.56, total: 46.44 },
+  { course: 'BIO 116', section: '', instructor: '', term: 'Spring 2026', label: 'BIO 116 — Spring 2026', n: 18, s1: 15.67, s2: 14.17, s3: 10.11, s4: 5.11, total: 45.06 },
+  { course: 'BIO 215', section: '', instructor: '', term: 'Spring 2026', label: 'BIO 215 — Spring 2026', n: 11, s1: 16.00, s2: 16.27, s3: 11.73, s4: 6.09, total: 50.09 },
+  { course: 'BIO 227', section: '', instructor: '', term: 'Spring 2026', label: 'BIO 227 — Spring 2026', n: 23, s1: 16.57, s2: 14.26, s3: 10.09, s4: 5.52, total: 46.43 },
+  { course: 'BIO 228', section: '', instructor: 'Wittrock', term: 'Spring 2026', label: 'BIO 228 — Wittrock — Spring 2026', n: 24, s1: 16.46, s2: 14.63, s3: 11.42, s4: 6.33, total: 48.83 },
+  { course: 'BIO 106', section: 'Section 1', instructor: 'Clark', term: 'Fall 2026', label: 'BIO 106 — Section 1 — Clark — Fall 2026', n: 17, s1: 16.06, s2: 15.06, s3: 10.71, s4: 5.76, total: 47.59 },
+  { course: 'BIO 106', section: 'Section 2', instructor: 'Clark', term: 'Fall 2026', label: 'BIO 106 — Section 2 — Clark — Fall 2026', n: 16, s1: 15.25, s2: 13.00, s3: 10.25, s4: 5.00, total: 43.50 },
+  { course: 'BIO 115', section: '', instructor: '', term: 'Fall 2026', label: 'BIO 115 — Fall 2026', n: 19, s1: 16.74, s2: 15.26, s3: 10.47, s4: 5.47, total: 47.95 },
+  { course: 'BIO 116', section: '', instructor: '', term: 'Fall 2026', label: 'BIO 116 — Fall 2026', n: 19, s1: 16.84, s2: 14.35, s3: 10.84, s4: 5.47, total: 47.50 },
+  { course: 'BIO 228', section: '', instructor: 'Wittrock', term: 'Fall 2026', label: 'BIO 228 — Wittrock — Fall 2026', n: 19, s1: 16.05, s2: 13.42, s3: 11.11, s4: 5.63, total: 46.21 },
+  { course: 'BIO 227', section: 'Online', instructor: 'Wittrock', term: 'Fall 2026', label: 'BIO 227 — Wittrock — Online — Fall 2026', n: 33, s1: 14.33, s2: 12.64, s3: 10.79, s4: 5.45, total: 43.21 },
+];
+const baselineOff = new Set();   // indexes of historical rows the admin has switched off
+
+function f2(v) { return (+v).toFixed(2); }
+function cmpNorm(x) { return String(x || '').trim().toLowerCase(); }
+function cmpSecKey(x) { return String(x || '').toLowerCase().replace(/section|sec|s(?=\d)|[^a-z0-9]/g, ''); }
+function cmpTermKey(t) {
+  const m = /^(spring|summer|fall)\s+(\d{4})$/i.exec(String(t || '').trim());
+  return m ? (+m[2]) * 10 + ({ spring: 1, summer: 2, fall: 3 })[m[1].toLowerCase()] : 0;
+}
+function cmpSuperseded(b, subs) {
+  return subs.some(s => cmpNorm(s.course) === cmpNorm(b.course) && cmpNorm(s.term) === cmpNorm(b.term) &&
+    ((!b.instructor && !b.section) ||
+     (cmpNorm(s.instructor) === cmpNorm(b.instructor) && cmpSecKey(s.section) === cmpSecKey(b.section))));
+}
+function cmpSubLabel(c) { return [c.course, c.instructor, c.section, c.term].filter(Boolean).join(' — '); }
+
+// Historical (not switched off, not superseded) + submitted courses
+function cmpAllCourses(subs, off) {
+  const hist = BASELINE_COURSES.map((b, i) => ({ ...b, _i: i, historical: true }))
+    .filter(b => !off.has(b._i) && !cmpSuperseded(b, subs));
+  const sub = subs.map(c => ({ ...c, label: cmpSubLabel(c), historical: false }));
+  return hist.concat(sub);
+}
+function cmpTerms(courses) {
+  return [...new Set(courses.map(c => c.term).filter(Boolean))].sort((a, b) => cmpTermKey(a) - cmpTermKey(b));
+}
+
+function buildCompareWorkbook(kind, courses, NORMS, term) {
+  const EJ = (typeof window !== 'undefined' ? window : globalThis).ExcelJS;
+  const wb = new EJ.Workbook();
+  const ws = wb.addWorksheet('Cross-Course Summary');
+  const solid = h => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + h } });
+  const font = (o = {}) => ({ name: 'Calibri', size: o.size || 10, bold: !!o.bold, color: { argb: 'FF' + (o.color || '000000') } });
+  const CEN = wrap => ({ horizontal: 'center', vertical: 'middle', wrapText: !!wrap });
+  const LEFT = { horizontal: 'left', vertical: 'middle' };
+  const NAVY = '004C6E', TEAL = '146987';
+  const rub = p => p >= 75 ? 4 : p >= 50 ? 3 : p >= 25 ? 2 : 1;
+  const zf = (v, m, sd, n) => (v - m) / (sd / Math.sqrt(n));
+  const zstr = z => (z > 0 ? '+' : '') + z.toFixed(2);
+  const zfill = z => z >= 0.5 ? 'C6EFCE' : z < -1.5 ? 'FFDEDE' : z < -0.5 ? 'FFF2CC' : 'FFFFFF';
+  const r2 = x => Math.round(x * 100) / 100;
+
+  const terms = cmpTerms(courses);
+  const title = kind === 'term'
+    ? `NMC Biology Program — Critical Thinking Assessment — ${term} Term Comparison`
+    : 'NMC Biology Program — Critical Thinking Assessment — Cross-Semester Comparison';
+  const subtitle = 'Cornell Critical Thinking Test Level X — ' +
+    (kind === 'term' ? 'Section Scores and Norm Comparison' : terms.join(' & '));
+
+  // header rows 1-4
+  ws.mergeCells('A1:P1'); let c = ws.getCell('A1'); c.value = title; c.fill = solid(NAVY); c.font = font({ bold: true, size: 12, color: 'FFFFFF' }); c.alignment = CEN(); ws.getRow(1).height = 22;
+  ws.mergeCells('A2:P2'); c = ws.getCell('A2'); c.value = subtitle; c.fill = solid(TEAL); c.font = font({ size: 9, color: 'FFFFFF' }); c.alignment = CEN(); ws.getRow(2).height = 18;
+  ['A3:A4', 'B3:B4', 'M3:M4', 'N3:N4', 'O3:O4', 'P3:P4', 'C3:D3', 'E3:F3', 'G3:H3', 'I3:J3', 'K3:L3'].forEach(m => ws.mergeCells(m));
+  const h3 = { A3: 'Course', B3: 'N', C3: 'Sec I\nInduction (/23)', E3: 'Sec II\nCredibility (/24)', G3: 'Sec III\nDeduction (/14)', I3: 'Sec IV\nAssumption (/10)',
+               K3: 'Total\n(/71)', M3: 'CT1&4\nExpl.\n(1-4)', N3: 'CT2\nEvidence\n(1-4)', O3: 'CT3\nAssump.\n(1-4)', P3: 'CT5\nConcl.\n(1-4)' };
+  Object.entries(h3).forEach(([ref, v]) => { const x = ws.getCell(ref); x.value = v; x.fill = solid(TEAL); x.font = font({ bold: true, color: 'FFFFFF' }); x.alignment = CEN(true); });
+  [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].forEach((col, i) => { const x = ws.getCell(4, col); x.value = i % 2 ? 'Z' : 'Mean'; x.fill = solid(TEAL); x.font = font({ bold: true, color: 'FFFFFF' }); x.alignment = CEN(); });
+  ws.getRow(3).height = 40; ws.getRow(4).height = 15;
+  ws.getColumn(1).width = 32; ws.getColumn(2).width = 5;
+  for (let k = 3; k <= 12; k++) ws.getColumn(k).width = 9;
+  for (let k = 13; k <= 16; k++) ws.getColumn(k).width = 10;
+
+  // one 16-column row
+  function row(r, label, n, m, bg, o = {}) {
+    const put = (col, v, fillHex, bold) => { const x = ws.getCell(r, col); x.value = v; x.fill = solid(fillHex || bg); x.font = font({ bold: bold || o.norm }); x.alignment = col === 1 ? LEFT : CEN(); };
+    put(1, label, null, o.norm); put(2, o.norm ? '—' : n);
+    const keys = ['s1', 's2', 's3', 's4', 'total'];
+    keys.forEach((k, i) => {
+      const mc = 3 + i * 2;
+      if (o.norm) { put(mc, NORMS[k].mean); put(mc + 1, '—'); return; }
+      const z = zf(m[k], NORMS[k].mean, NORMS[k].sd, n);
+      put(mc, r2(m[k])); put(mc + 1, zstr(z), zfill(z));
+    });
+    if (o.norm) { [13, 14, 15, 16].forEach(k => put(k, '—')); return; }
+    put(13, rub(m.s2 / 24 * 100)); put(14, rub((m.s3 + m.s4) / 24 * 100)); put(15, rub(m.s4 / 10 * 100)); put(16, rub(m.s1 / 23 * 100));
+  }
+  const wavg = list => {
+    const N = list.reduce((a, x) => a + x.n, 0), o = {};
+    ['s1', 's2', 's3', 's4', 'total'].forEach(k => o[k] = list.reduce((a, x) => a + x.n * x[k], 0) / N);
+    return { N, m: o };
+  };
+  let r = 5;
+  const sectionRow = (text, fillHex) => {
+    ws.mergeCells(`A${r}:P${r}`); const x = ws.getCell(r, 1); x.value = text; x.fill = solid(fillHex); x.font = font({ bold: true }); x.alignment = LEFT; ws.getRow(r).height = 16; r++;
+  };
+  const spacer = () => { ws.mergeCells(`A${r}:P${r}`); ws.getRow(r).height = 8; r++; };
+  const block = (list, avgLabel) => {
+    list.forEach((cc, i) => { row(r, cc.label, cc.n, cc, i % 2 ? 'F9F9F9' : 'FFFFFF'); r++; });
+    const a = wavg(list); row(r, `${avgLabel} (N=${a.N})`, a.N, a.m, 'D9D9D9'); r++;
+  };
+
+  if (kind === 'term') {
+    const list = courses.filter(x => x.term === term);
+    block(list, `${term} Average`);
+  } else {
+    terms.forEach((t, i) => {
+      if (i) spacer();
+      const fillHex = /^spring/i.test(t) ? 'D9EAD3' : /^fall/i.test(t) ? 'DCE6F1' : 'F3F3F3';
+      sectionRow(t.toUpperCase(), fillHex);
+      block(courses.filter(x => x.term === t), `${t} Average`);
+    });
+    spacer();
+    const a = wavg(courses); row(r, `Program Avg — All Courses (N=${a.N})`, a.N, a.m, 'D9D9D9'); r++;
+  }
+  row(r, 'Cornell UG Norm Mean', 0, null, 'F3F3F3', { norm: true }); r++;
+  ws.mergeCells(`A${r}:P${r}`); c = ws.getCell(r, 1);
+  c.value = 'Cornell CTT Level X — UG Metasummary Norms (Table 4b, 5th Ed., Rights-Only). Z = (Class Mean − Norm Mean) / (Norm SD / √N). CT1&4=Sec II; CT2=Sec III+IV; CT3=Sec IV; CT5=Sec I. Student IDs used (names withheld for privacy).';
+  c.font = font({ size: 8, color: '666666' }); c.alignment = LEFT;
+  return wb;
+}
+
+// ── Coordinator UI ────────────────────────────────────────────────────────────
+function cmpCurrent() { return cmpAllCourses(submittedCourses, baselineOff); }
+
+function cmpTermValue() {
+  const sel = document.getElementById('cmp-term');
+  return sel ? sel.value : '';
+}
+
+function renderCoordView() {
+  const all = cmpCurrent();
+  const terms = cmpTerms(all);
+  const sel = document.getElementById('cmp-term');
+  if (sel) {
+    const keep = sel.value;
+    sel.innerHTML = terms.map(t => `<option>${t}</option>`).join('');
+    sel.value = terms.includes(keep) ? keep : (terms[terms.length - 1] || '');
+  }
+  document.getElementById('coord-empty').classList.toggle('hidden', submittedCourses.length > 0);
+  document.getElementById('coord-courses').classList.remove('hidden');
+
+  const esc = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const tbody = document.getElementById('coord-tbody');
+  tbody.innerHTML = '';
+  // submitted courses
+  submittedCourses.forEach((c, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td class="left">${esc(cmpSubLabel(c))} <span style="color:var(--muted);font-size:.75rem">(submitted)</span></td><td>${esc(c.term)}</td><td>${c.n}</td><td>${f2(c.s1)}</td><td>${f2(c.s2)}</td><td>${f2(c.s3)}</td><td>${f2(c.s4)}</td><td>${f2(c.total)}</td>
+      <td><button class="btn btn-outline" style="padding:3px 10px;font-size:.78rem" onclick="removeSubmitted(${i})">Remove</button></td>`;
+    tbody.appendChild(tr);
+  });
+  // historical rows
+  BASELINE_COURSES.forEach((b, i) => {
+    const sup = cmpSuperseded(b, submittedCourses);
+    const on = !baselineOff.has(i) && !sup;
+    const tr = document.createElement('tr');
+    tr.style.opacity = on ? '1' : '.5';
+    tr.innerHTML = `<td class="left">${esc(b.label)} <span style="color:var(--muted);font-size:.75rem">(historical${sup ? ', replaced by submission' : ''})</span></td><td>${b.term}</td><td>${b.n}</td><td>${b.s1}</td><td>${b.s2}</td><td>${b.s3}</td><td>${b.s4}</td><td>${b.total}</td>
+      <td><label style="font-size:.78rem"><input type="checkbox" ${on ? 'checked' : ''} ${sup ? 'disabled' : ''} onchange="toggleBaseline(${i}, this.checked)"> include</label></td>`;
+    tbody.appendChild(tr);
+  });
+  renderTermComparePreview();
+}
+async function toggleBaseline(i, on) {
+  try {
+    if (API_URL) { await apiPost({ action: 'toggleHistory', id: BASELINE_COURSES[i].id, include: on, key: adminKey }); await apiLoad(); }
+    else if (on) baselineOff.delete(i); else baselineOff.add(i);
+  } catch (e) { alert('Could not update: ' + e.message); }
+  renderCoordView();
+}
+async function removeSubmitted(i) {
+  try {
+    if (API_URL) { await apiPost({ action: 'remove', id: submittedCourses[i].id, key: adminKey }); await apiLoad(); }
+    else submittedCourses.splice(i, 1);
+  } catch (e) { alert('Could not remove: ' + e.message); }
+  renderCoordView();
+}
+
+function renderTermComparePreview() {
+  const div = document.getElementById('term-compare-preview');
+  const term = cmpTermValue();
+  const list = cmpCurrent().filter(c => c.term === term);
+  if (!list.length) { div.innerHTML = '<p style="color:var(--muted);font-size:.88rem">No courses for this term yet.</p>'; return; }
+  const rows = list.map(c => {
+    const z = SE.zScore(c.total, 'total', c.n), zc = SE.zClass(z);
+    return `<tr><td class="left">${c.label}</td><td>${c.n}</td><td>${f2(c.s1)}</td><td>${f2(c.s2)}</td><td>${f2(c.s3)}</td><td>${f2(c.s4)}</td><td>${f2(c.total)}</td><td class="${zc}">${SE.fmtZ(z)}</td><td class="${zc}">${SE.zBand(z)}</td></tr>`;
+  }).join('');
+  div.innerHTML = `<table class="coord-table"><thead><tr><th class="left">Course</th><th>N</th><th>Sec I</th><th>Sec II</th><th>Sec III</th><th>Sec IV</th><th>Total</th><th>Total Z</th><th>Band</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="norm-ref">Norm: Cornell UG Metasummary Table 4b. The Excel download adds every section Z-score, the CT rubric columns and the term average.</p>`;
+}
+
+async function cmpDownload(kind) {
+  if (!window.ExcelJS) { alert('The Excel library did not load (an internet connection is needed). Please reconnect and reload.'); return; }
+  const all = cmpCurrent();
+  const term = cmpTermValue();
+  if (kind === 'term' && !all.some(c => c.term === term)) { alert('No courses for this term yet.'); return; }
+  try {
+    const wb = buildCompareWorkbook(kind, all, SE.NORMS, term);
+    const buf = await wb.xlsx.writeBuffer();
+    const name = kind === 'term' ? `NMC_Biology_CT_${term.replace(/\s+/g, '')}_Term_Compare.xlsx` : 'NMC_Biology_CT_Program_Compare.xlsx';
+    rptDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
+  } catch (e) { alert('Could not build the report: ' + e.message); }
+}
+function buildTermCompare() { return cmpDownload('term'); }
+function buildProgramCompare() { return cmpDownload('program'); }
+
+
+// ── Shared data service client + read-only reports view ──────────────────────
+async function apiRaw(body) {
+  const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error('Server returned ' + r.status);
+  return r.json();
+}
+async function apiPost(body) {
+  const j = await apiRaw(body);
+  if (!j.ok) throw new Error(j.error || 'Request failed');
+  return j;
+}
+async function apiLoad() {
+  const r = await fetch(API_URL + (API_URL.includes('?') ? '&' : '?') + 'action=data', { cache: 'no-store' });
+  if (!r.ok) throw new Error('Server returned ' + r.status);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'Request failed');
+  BASELINE_COURSES = j.history;
+  baselineOff.clear();
+  j.history.forEach((h, i) => { if (!h.include) baselineOff.add(i); });
+  submittedCourses = j.submissions.map(s => ({ ...s, label: cmpSubLabel(s) }));
+}
+async function refreshCoord() {
+  try { if (API_URL) await apiLoad(); renderCoordView(); }
+  catch (e) { alert('Could not refresh: ' + e.message); }
+}
+
+// ── Read-only reports (anyone with the link) ─────────────────────────────────
+function roRubric(p) { return p >= 75 ? 4 : p >= 50 ? 3 : p >= 25 ? 2 : 1; }
+function roEsc(t) { return String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+function cmpWavg(list) {
+  const N = list.reduce((a, x) => a + x.n, 0), m = {};
+  ['s1', 's2', 's3', 's4', 'total'].forEach(k => m[k] = list.reduce((a, x) => a + x.n * x[k], 0) / N);
+  return { n: N, ...m };
+}
+function roRow(label, c, style) {
+  const z = SE.zScore(c.total, 'total', c.n), zc = SE.zClass(z);
+  return `<tr style="${style || ''}"><td class="left">${roEsc(label)}</td><td>${c.n}</td><td>${f2(c.s1)}</td><td>${f2(c.s2)}</td><td>${f2(c.s3)}</td><td>${f2(c.s4)}</td><td>${f2(c.total)}</td>
+    <td class="${zc}">${SE.fmtZ(z)}</td><td class="${zc}">${SE.zBand(z)}</td>
+    <td>${roRubric(c.s2 / 24 * 100)}</td><td>${roRubric((c.s3 + c.s4) / 24 * 100)}</td><td>${roRubric(c.s4 / 10 * 100)}</td><td>${roRubric(c.s1 / 23 * 100)}</td></tr>`;
+}
+function roTable(rowsHtml) {
+  return `<div style="overflow-x:auto"><table class="coord-table"><thead><tr><th class="left">Course</th><th>N</th><th>Sec I</th><th>Sec II</th><th>Sec III</th><th>Sec IV</th><th>Total</th><th>Total Z</th><th>Band</th><th>CT1&amp;4</th><th>CT2</th><th>CT3</th><th>CT5</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
+  <p class="norm-ref">Norm: Cornell UG Metasummary Table 4b (Rights-Only). Z = (mean − norm mean) / (norm SD / √N). CT columns are 1–4 rubric levels from the class mean.</p>`;
+}
+const RO_AVG = 'background:#D9D9D9;font-weight:600';
+function renderReadOnly() {
+  const all = cmpCurrent(), terms = cmpTerms(all);
+  const sel = document.getElementById('ro-term');
+  if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = terms.map(t => `<option>${roEsc(t)}</option>`).join('');
+  sel.value = terms.includes(keep) ? keep : (terms[terms.length - 1] || '');
+  const term = sel.value;
+  const tl = all.filter(c => c.term === term);
+  document.getElementById('ro-term-table').innerHTML = tl.length
+    ? roTable(tl.map(c => roRow(c.label, c)).join('') + roRow(`${term} Average (N=${cmpWavg(tl).n})`, cmpWavg(tl), RO_AVG))
+    : '<p style="color:var(--muted);font-size:.88rem">No courses for this term yet.</p>';
+  let h = '';
+  terms.forEach(t => {
+    const l = all.filter(c => c.term === t);
+    const bg = /^spring/i.test(t) ? '#D9EAD3' : /^fall/i.test(t) ? '#DCE6F1' : '#F3F3F3';
+    h += `<tr><td class="left" colspan="13" style="background:${bg};font-weight:700">${roEsc(t.toUpperCase())}</td></tr>`;
+    h += l.map(c => roRow(c.label, c)).join('') + roRow(`${t} Average (N=${cmpWavg(l).n})`, cmpWavg(l), RO_AVG);
+  });
+  if (all.length) h += roRow(`Program Avg — All Courses (N=${cmpWavg(all).n})`, cmpWavg(all), RO_AVG);
+  document.getElementById('ro-prog-table').innerHTML = all.length ? roTable(h) : '<p style="color:var(--muted);font-size:.88rem">Nothing to show yet.</p>';
+}
+async function loadReadOnly() {
+  const st = document.getElementById('ro-status');
+  try {
+    if (API_URL) { st.textContent = 'Loading…'; await apiLoad(); st.textContent = 'Updated ' + new Date().toLocaleTimeString(); }
+    else st.textContent = 'Not connected to the shared sheet — showing built-in history and this session only.';
+  } catch (e) { st.textContent = 'Could not load shared data: ' + e.message; }
+  renderReadOnly();
+}
+window.addEventListener('DOMContentLoaded', () => {
+  loadReadOnly();
+  if (location.hash === '#reports') { const el = document.getElementById('ro-card'); if (el) el.scrollIntoView(); }
+});
 
 </script>
 </body>
