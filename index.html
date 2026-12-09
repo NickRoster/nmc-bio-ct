@@ -138,6 +138,9 @@
     .print-card { border: none; padding: 0; }
   }
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 </head>
 <body>
 
@@ -249,13 +252,13 @@
       </table>
       <p class="norm-ref">Norm: Cornell UG Metasummary Table 4b (Rights-Only). Z-score: (class mean − norm mean) / (norm SD / √N).</p>
       <div class="btn-row">
-        <button class="btn btn-green" onclick="printStudentLetters()">
+        <button class="btn btn-green" id="btn-pdfs" onclick="downloadStudentPDFs()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-          Print Student Letters
+          Student Reports (PDF zip)
         </button>
         <button class="btn btn-primary" onclick="downloadRoster()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download Roster
+          Roster (Excel)
         </button>
         <button class="btn btn-navy" onclick="submitToCoordinatorPrompt()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:5px"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
@@ -861,110 +864,8 @@ function renderRosterTable() {
 }
 
 // ── Print student letters ─────────────────────────────────────────────────────
-function printStudentLetters() {
-  if (!currentStudents.length) return;
-  const { course, section, instructor, term } = currentMeta;
-  const courseLabel = [course, section, instructor, term].filter(Boolean).join(' — ');
-
-  const letters = currentStudents.map(s => buildLetterHTML(s, courseLabel));
-  const printWin = window.open('', '_blank');
-  printWin.document.write(`
-    <html><head><title>CT Reports</title>
-    <style>
-      body { font-family: 'Segoe UI', sans-serif; margin: 0; }
-      .letter { page-break-after: always; padding: 40px; max-width: 700px; margin: 0 auto; }
-      .letter:last-child { page-break-after: avoid; }
-      h1 { background: #004C6E; color: #fff; padding: 12px 20px; font-size: 1rem; margin: 0 0 2px; }
-      h2 { background: #146987; color: #fff; padding: 8px 20px; font-size: .88rem; margin: 0 0 20px; }
-      table { width: 100%; border-collapse: collapse; font-size: .86rem; margin-bottom: 16px; }
-      th { background: #146987; color: #fff; padding: 6px 10px; text-align: center; }
-      th.left { text-align: left; }
-      td { padding: 5px 10px; border-bottom: 1px solid #ddd; text-align: center; }
-      td.left { text-align: left; }
-      tr:nth-child(odd) td { background: #f9f9f9; }
-      .rubric-ref { font-size: .75rem; color: #666; margin-top: 6px; }
-      .section-head { font-weight: bold; color: #146987; margin: 14px 0 4px; font-size: .9rem; }
-    </style>
-    </head><body>
-    ${letters.join('\n')}
-    <script>window.onload=()=>window.print();<\/script>
-    </body></html>
-  `);
-  printWin.document.close();
-}
-
-function buildLetterHTML(s, courseLabel) {
-  const rows = [
-    { label: 'Sec I – Induction (Q3–25)',       score: s.s1,  max: 23, sec: 's1' },
-    { label: 'Sec II – Credibility (Q27–50)',    score: s.s2,  max: 24, sec: 's2' },
-    { label: 'Sec III – Deduction (Q52–65)',     score: s.s3,  max: 14, sec: 's3' },
-    { label: 'Sec IV – Assumption ID (Q67–76)',  score: s.s4,  max: 10, sec: 's4' },
-    { label: 'Overall Total (71 items)',          score: s.total, max: 71, sec: 'total' },
-  ];
-  const secRows = rows.map(({ label, score, max, sec }) => {
-    const pct = (score / max * 100).toFixed(1);
-    const rub = SE.rubric(score, sec);
-    return `<tr>
-      <td class="left">${label}</td>
-      <td>${score} / ${max}</td>
-      <td>${pct}%</td>
-      <td>${rub} – ${SE.rubricLabel(rub)}</td>
-      <td>${SE.NORMS[sec].mean}</td>
-    </tr>`;
-  }).join('');
-
-  const ct1 = SE.rubric(s.s2, 's2');
-  const ct2 = SE.rubric(s.s3, 's3');
-  const ct3 = SE.rubric(s.s4, 's4');
-  const ct4 = ct1;
-  const ct5 = SE.rubric(s.s1, 's1');
-
-  return `
-  <div class="letter">
-    <h1>NMC Biology — Cornell Critical Thinking Test Level X</h1>
-    <h2>Student ID: ${s.id} &nbsp;|&nbsp; ${courseLabel}</h2>
-
-    <div class="section-head">Section Scores</div>
-    <table>
-      <thead><tr>
-        <th class="left">Section</th>
-        <th>Score / Max</th>
-        <th>% Correct</th>
-        <th>Rubric</th>
-        <th>Norm Mean</th>
-      </tr></thead>
-      <tbody>${secRows}</tbody>
-    </table>
-
-    <div class="section-head">CT Category Rubric Scores</div>
-    <table>
-      <thead><tr>
-        <th class="left">CT Category</th>
-        <th>Maps to</th>
-        <th>Rubric Score</th>
-      </tr></thead>
-      <tbody>
-        <tr><td class="left">CT1 – Explanation of Issues</td><td>Sec II (Credibility)</td><td>${ct1} – ${SE.rubricLabel(ct1)}</td></tr>
-        <tr><td class="left">CT2 – Evidence</td><td>Sec III (Deduction)</td><td>${ct2} – ${SE.rubricLabel(ct2)}</td></tr>
-        <tr><td class="left">CT3 – Context &amp; Assumptions</td><td>Sec IV (Assumption ID)</td><td>${ct3} – ${SE.rubricLabel(ct3)}</td></tr>
-        <tr><td class="left">CT4 – Perspectives &amp; Positions</td><td>Sec II (Credibility)</td><td>${ct4} – ${SE.rubricLabel(ct4)}</td></tr>
-        <tr><td class="left">CT5 – Conclusions</td><td>Sec I (Induction)</td><td>${ct5} – ${SE.rubricLabel(ct5)}</td></tr>
-      </tbody>
-    </table>
-
-    <p class="rubric-ref">Rubric: 4=Excellent (≥75%) | 3=Proficient (50–74%) | 2=Developing (25–49%) | 1=Beginning (0–24%)<br>
-    Norm: Cornell UG Metasummary Table 4b (Rights-Only). Total norm mean = 48.4, SD = 7.4.</p>
-  </div>`;
-}
-
 // ── Submit to coordinator ─────────────────────────────────────────────────────
 function submitToCoordinatorPrompt() {
-  const pw = prompt('Enter Coordinator password to submit:');
-  if (pw === null) return; // cancelled
-  if (pw !== COORD_PASSWORD) {
-    alert('Incorrect password. Data not submitted.');
-    return;
-  }
   submitToCoordinator();
 }
 
@@ -992,18 +893,6 @@ function submitToCoordinator() {
   }
 
   alert(`"${label}" submitted to Coordinator view.`);
-}
-
-// ── Download roster (simple CSV for now) ─────────────────────────────────────
-function downloadRoster() {
-  if (!currentStudents.length) return;
-  const { course, section, instructor, term } = currentMeta;
-  let csv = 'Student ID,Sec I (/23),Sec II (/24),Sec III (/14),Sec IV (/10),Total (/71),% Correct\n';
-  currentStudents.forEach(s => {
-    csv += `${s.id},${s.s1},${s.s2},${s.s3},${s.s4},${s.total},${(s.total/71*100).toFixed(1)}%\n`;
-  });
-  const filename = [course, section, instructor, term].filter(Boolean).join('_').replace(/\s/g,'') + '_Roster.csv';
-  downloadText(csv, filename, 'text/csv');
 }
 
 // ── Coordinator view ──────────────────────────────────────────────────────────
@@ -1122,6 +1011,375 @@ function downloadText(content, filename, mime) {
   a.href = URL.createObjectURL(new Blob([content], { type: mime }));
   a.download = filename;
   a.click();
+}
+
+
+// ── Reports: formatted Excel roster + individual student PDFs ─────────────────
+// Student IDs only — no names appear in any output.
+const NMC_LOGO_B64 = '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';
+const CT_TEXT = {"ct14": {"name": "CT1 & CT4 — Explanation of Issues / Your Position", "desc": "Evaluating the credibility of sources, distinguishing reliable from unreliable information, and forming well-reasoned, evidence-based positions.", "ex": "For example: A health article cites a supplement-company-funded study. A strong thinker flags the conflict of interest, checks the methodology, and weighs sample size before accepting the claim.", "fb": {"1": "Start by asking three questions about any claim: Who says so? What's their evidence? What do they gain from you believing it?", "2": "You can identify obvious credibility problems, but subtler ones — like plausible-sounding but unsupported claims — still slip through.", "3": "You showed solid ability to evaluate sources and form positions, with room to deepen scrutiny of subtler conflicts of interest and credibility cues.", "4": "You demonstrated strong skill at evaluating source credibility and forming evidence-based positions. You can identify when claims are well-supported versus when they rest on shaky ground."}, "grow": {"1": ["Find the original source a news article cites. Does it say what the article claims?", "Separate \"expert\" from \"expert on this specific question.\"", "Ask a librarian to show you how to find peer-reviewed sources on a topic you care about."], "2": ["Focus on the difference between primary sources (original research) and secondary sources (articles, blogs) — the further from the original, the more can be distorted.", "Ask yourself: 'What would I need to see to change my mind about this?' If nothing would, you're not reasoning from evidence.", "Find a science headline, then read the actual study abstract. How well did the headline represent the findings?"], "3": ["Evaluate sources in areas where you already hold opinions — that's when credibility bias is hardest to spot.", "Read the methods section: conclusions are only as strong as the study design.", "Ask: does this source separate correlation from causation?"], "4": ["Practice with contradictory peer-reviewed sources — when two credible studies disagree, the reasoning gets genuinely hard.", "Try teaching someone else to evaluate a source: gaps appear when you explain your reasoning out loud.", "Explore 'epistemic humility' — excellent thinkers hold conclusions provisionally."]}}, "ct2": {"name": "CT2 — Evidence", "desc": "Reasoning from evidence to valid conclusions, constructing sound logical arguments, and identifying unstated assumptions that underlie claims.", "ex": "For example: \"Study more and you'll get better grades.\" A skilled reasoner checks whether this is correlation or causation, and identifies the hidden assumption that more studying is achievable for everyone.", "fb": {"1": "Start with the simplest form: \"If A, then B. A is true. Therefore B.\" Then look for everyday arguments that break this pattern.", "2": "You follow straightforward arguments well but may miss logical gaps when reasoning is complex. Ask: does this conclusion actually follow from the evidence?", "3": "Your reasoning is generally sound. Some subtle invalid inferences or hidden assumptions slipped through — these are the hardest cases to catch.", "4": "You demonstrated strong logical reasoning. You can follow complex argument structures, spot invalid inferences, and uncover unstated assumptions."}, "grow": {"1": ["When someone gives a reason for a claim, ask: does that reason make the claim more likely to be true?", "Look for the word \"because\" in what you read — it marks a reason, and you can practice asking whether it actually supports what comes before it.", "Practice simple if-then reasoning in everyday contexts."], "2": ["Try the \"therefore\" test: insert \"therefore\" between each sentence and ask whether it actually follows.", "Look up common logical fallacies and practice spotting them in everyday writing.", "Ask: what would have to be true for this conclusion to be wrong, even if all stated evidence is correct?"], "3": ["Write out each step of an argument explicitly. Hidden gaps appear when you have to supply the missing premise.", "Distinguish 'this supports the conclusion' from 'this proves it' — most evidence does the former.", "Find an argument you agree with and identify its weakest logical link."], "4": ["Challenge yourself with formal logic or philosophy of science — your reasoning can handle more rigorous frameworks.", "Steelman an argument you disagree with: build the strongest possible version. This sharpens your ability to find the real logical core.", "Trace assumption chains — most arguments rest on assumptions that themselves rest on further assumptions."]}}, "ct3": {"name": "CT3 — Influence of Context & Assumptions", "desc": "Identifying unstated assumptions — the hidden premises an argument depends on but never says out loud. Context, perspective, and background beliefs all shape what gets assumed without being stated.", "ex": "For example: \"We should switch to renewables to protect the environment.\" Hidden assumptions: that the environment needs protecting, renewables are better, the switch is feasible, and protection is a shared priority. None stated.", "fb": {"1": "Every argument assumes something it doesn't say. Your job: find it. Start with 'should' statements and list what they take for granted.", "2": "You can spot obvious assumptions, but premises that feel 'natural' tend to slip past. Ask: what would have to be true for this to make sense?", "3": "You identified most explicit assumptions and many subtle ones. Assumptions buried in framing or word choice are worth more practice.", "4": "You demonstrated a sharp eye for hidden assumptions — identifying what an argument quietly depends on even when it's well-disguised."}, "grow": {"1": ["Practice with ads — every advertisement assumes you want what it's selling, and usually much more.", "Ask an instructor for one example of a hidden assumption in your reading, then find the next one yourself.", "Start with this question for any claim: 'What would have to already be true for someone to believe this?'"], "2": ["Pick any \"should\" claim and list three things it assumes.", "Argue the opposite of something you believe — the assumptions you give up reveal the ones you hold most deeply.", "Ask: who benefits if this assumption goes unquestioned?"], "3": ["Ask 'What would have to already be true for this to make sense?' about everyday claims. The habit builds quickly.", "Value assumptions are often invisible when they match your own — try arguing the opposite of something you believe.", "Notice when you agree with a conclusion easily: that's when assumptions are hardest to see."], "4": ["Look for assumptions embedded in how a question is framed — sometimes the most powerful assumption makes the question feel like the right one to ask.", "Practice 'conceptual analysis': unpack what a key term actually means and watch assumptions emerge from the definition.", "Explore whose perspective is being assumed as the default in an argument."]}}, "ct5": {"name": "CT5 — Conclusions & Related Outcomes", "desc": "Drawing reasonable general conclusions from specific observations and evidence. Given what you've observed, what can you reasonably conclude — and how confident should you be? Induction is the engine of scientific thinking.", "ex": "For example: Five plant species grow taller with nitrogen. A strong reasoner concludes nitrogen likely promotes growth — not that it always does, or is the only factor — and recognizes more varied evidence would increase confidence.", "fb": {"1": "Drawing conclusions from evidence takes practice. Start by asking, for any pattern you notice: how many cases is this based on, and could something else explain it?", "2": "You draw conclusions from clear evidence but may overgeneralize from limited cases or miss when evidence supports only a weaker conclusion.", "3": "You showed solid inductive reasoning in most cases. Occasionally, complex evidence sets led to conclusions that were slightly too strong or too cautious.", "4": "You demonstrated strong inductive reasoning. You draw appropriately confident conclusions from evidence and recognize when more data would change the picture."}, "grow": {"1": ["Before accepting a conclusion, count the cases behind it — one or two examples rarely establish a pattern.", "Practice rewording strong claims ('always', 'proves') into weaker ones ('suggests', 'is often').", "When you see a pattern, ask what else could explain it before deciding what caused it."], "2": ["Ask: \"Is this conclusion exactly as strong as the evidence, or did I go further?\"", "Look for confounding variables — when you see a pattern, ask what else changed at the same time.", "If one more contradicting case would change your conclusion, it may be too strong."], "3": ["Pay attention to sample size and diversity — 3 cases suggest something, but 300 diverse cases are far stronger.", "Distinguish 'this supports the conclusion' from 'this proves it' — induction is always probabilistic.", "When you reach a conclusion, look for the strongest counterexample. If you find one, qualify the conclusion."], "4": ["Pay attention to base rates — a consistent pattern in a small sample is much weaker than it looks.", "When you reach a conclusion, ask: 'What's the strongest counterexample I can think of?' If you find one easily, the conclusion may need qualifying.", "Practice distinguishing findings that support a conclusion from those that prove it — induction is always probabilistic."]}}};
+
+const RPT = {
+  NAVY: '004C6E', TEAL: '146987',
+  LEVEL_LABEL: { 4: 'Excellent', 3: 'Proficient', 2: 'Developing', 1: 'Beginning' },
+  LEVEL_FILL:  { 4: 'C6EFCE', 3: 'E2EFDA', 2: 'FFF2CC', 1: 'F5CBA7' },
+  BAND_FILL:   { 'Well Above Norm': 'C6EFCE', 'Above Norm': 'E2EFDA', 'At Norm': 'FFFFFF',
+                 'Below Norm': 'FFF2CC', 'Well Below Norm': 'FFDEDE' },
+};
+
+function rptLevel(pct) { return pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : 1; }
+function rptZ(val, mean, sd, n) { return (val - mean) / (sd / Math.sqrt(n)); }
+function rptBand(z) {
+  return z >= 1.5 ? 'Well Above Norm' : z >= 0.5 ? 'Above Norm' : z >= -0.5 ? 'At Norm'
+       : z >= -1.5 ? 'Below Norm' : 'Well Below Norm';
+}
+function rptZfmt(z) { return (z > 0 ? '+' : '') + z.toFixed(2); }
+
+// CT category scores for one student
+function rptCtProfile(s) {
+  const defs = [
+    { k: 'ct14', score: s.s2,       max: 24, norm: { mean: 16.75, sd: 3.10 } },  // Sec II
+    { k: 'ct2',  score: s.s3 + s.s4, max: 24, norm: { mean: 15.40, sd: 3.12 } },  // Sec III + IV
+    { k: 'ct3',  score: s.s4,       max: 10, norm: { mean: 6.37,  sd: 2.00 } },  // Sec IV
+    { k: 'ct5',  score: s.s1,       max: 23, norm: { mean: 16.26, sd: 3.30 } },  // Sec I
+  ];
+  return defs.map(d => {
+    const pct = Math.round(d.score / d.max * 1000) / 10;
+    return { ...d, pct, lvl: rptLevel(pct) };
+  });
+}
+
+function rptBaseName(meta) {
+  return [meta.course, meta.section, meta.instructor, meta.term].filter(Boolean).join('_')
+    .replace(/\s+/g, '').replace(/[^A-Za-z0-9._-]/g, '');
+}
+function rptCourseLabel(meta) {
+  const c = [meta.course, meta.section].filter(Boolean).join(' ');
+  return [c, meta.term].filter(Boolean).join(' — ');
+}
+function rptDownload(data, filename, mime) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  STUDENT PDF  (page 1: profile + scores + norms; page 2: CT feedback)
+// ══════════════════════════════════════════════════════════════════════════════
+function buildStudentPDFBytes(s, ctx) {
+  const { jsPDF } = (typeof window !== 'undefined' ? window : globalThis).jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+  const W = 612, H = 792, ML = 58, CW = 496;
+  const hex = h => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  const fill = h => doc.setFillColor(...hex(h));
+  const ink  = h => doc.setTextColor(...hex(h));
+  const line = h => doc.setDrawColor(...hex(h));
+  const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+  const N = ctx.n, means = ctx.means, NORMS = ctx.norms;
+  const ct = rptCtProfile(s);
+
+  // ---------- helpers ----------
+  function table(o) {
+    // o: x, y, cols[{w,align}], header[], rows[][], rowH, headH, fs, rowFill(r), cellFill(r,c), boldRow(r), cellColor(r,c)
+    const tw = o.cols.reduce((a, c) => a + c.w, 0);
+    fill(RPT.TEAL); doc.rect(o.x, o.y, tw, o.headH, 'F');
+    font('bold', o.fs); ink('FFFFFF');
+    let cx = o.x;
+    o.cols.forEach((c, i) => {
+      const lines = String(o.header[i]).split('\n');
+      const tx = c.align === 'left' ? cx + 6 : cx + c.w / 2;
+      const y0 = o.y + o.headH / 2 - (lines.length - 1) * o.fs * 0.6 + o.fs * 0.35;
+      lines.forEach((ln, li) => doc.text(ln, tx, y0 + li * o.fs * 1.2, { align: c.align === 'left' ? 'left' : 'center' }));
+      cx += c.w;
+    });
+    let y = o.y + o.headH;
+    o.rows.forEach((row, r) => {
+      const rf = o.rowFill ? o.rowFill(r) : (r % 2 === 0 ? 'FFFFFF' : 'F5F5F5');
+      fill(rf); doc.rect(o.x, y, tw, o.rowH, 'F');
+      let x = o.x;
+      row.forEach((val, i) => {
+        const c = o.cols[i];
+        const cf = o.cellFill && o.cellFill(r, i);
+        if (cf) { fill(cf); doc.rect(x, y, c.w, o.rowH, 'F'); }
+        const bold = o.boldRow && o.boldRow(r);
+        font(bold || (o.cellBold && o.cellBold(r, i)) ? 'bold' : 'normal', o.fs);
+        ink('1A1A1A');
+        const tx = c.align === 'left' ? x + 6 : x + c.w / 2;
+        doc.text(String(val), tx, y + o.rowH / 2 + o.fs * 0.35, { align: c.align === 'left' ? 'left' : 'center' });
+        x += c.w;
+      });
+      line('CCCCCC'); doc.setLineWidth(0.5); doc.line(o.x, y + o.rowH, o.x + tw, y + o.rowH);
+      y += o.rowH;
+    });
+    return y;
+  }
+  function wrap(text, x, y, w, lead, fsz, style, color, align) {
+    font(style, fsz); ink(color);
+    const ls = doc.splitTextToSize(text, w);
+    ls.forEach((l, i) => doc.text(l, align === 'center' ? x + w / 2 : x, y + i * lead, { align: align || 'left' }));
+    return y + ls.length * lead;
+  }
+  function heading(txt, y) { font('bold', 10.5); ink(RPT.NAVY); doc.text(txt, ML, y); return y + 6; }
+
+  // ---------- PAGE 1 ----------
+  try { doc.addImage('data:image/png;base64,' + NMC_LOGO_B64, 'PNG', ML, 34, 38, 51); } catch (e) {}
+  font('bold', 17); ink(RPT.NAVY);
+  doc.text('Cornell Critical Thinking Test Level X', W / 2, 56, { align: 'center' });
+  font('normal', 9.5); ink(RPT.TEAL);
+  doc.text(ctx.label + ' — Individual Performance Report', W / 2, 72, { align: 'center' });
+  font('normal', 9.5); ink('1A1A1A');
+  doc.text('Student ID: ' + s.id, W / 2, 86, { align: 'center' });
+
+  // privacy note with bold/italic runs
+  const runs = [
+    ['bolditalic', 'To: Student #' + s.id + ' '],
+    ['italic', 'In an abundance of caution for your privacy and data security, your name has been replaced with the number '],
+    ['bolditalic', String(s.id)],
+    ['italic', '. While philosophers debate whether a person is more than their data, rest assured: your score is entirely your own.'],
+  ];
+  let px = ML, py = 116; const fsz = 8, lead = 11;
+  runs.forEach(([st, t]) => {
+    font(st, fsz); ink('333333');
+    t.split(/(\s+)/).forEach(tok => {
+      if (!tok) return;
+      const w = doc.getTextWidth(tok);
+      if (px + w > ML + CW && tok.trim()) { px = ML; py += lead; }
+      if (px === ML && !tok.trim()) return;
+      doc.text(tok, px, py); px += w;
+    });
+  });
+  line('CCCCCC'); doc.setLineWidth(0.6); doc.line(ML, py + 8, ML + CW, py + 8);
+
+  // Profile
+  let y = heading('Your Critical Thinking Profile', py + 28);
+  y = table({
+    x: ML, y: y + 4, cols: [{ w: 270, align: 'left' }, { w: 70 }, { w: 76 }, { w: 80 }],
+    header: ['CT Category', 'Your %', 'Score (1–4)', 'Level'], headH: 20, rowH: 20, fs: 8.5,
+    rows: ct.map(c => [CT_TEXT[c.k].name.replace(/ — /, ' — '), c.pct.toFixed(1) + '%', String(c.lvl), RPT.LEVEL_LABEL[c.lvl]]),
+    cellFill: (r, c) => c === 3 ? RPT.LEVEL_FILL[ct[r].lvl] : null,
+    cellBold: (r, c) => c === 2 || c === 3,
+  });
+  font('italic', 6.8); ink('8A8A8A');
+  doc.text('Scale: 1 = Beginning (0–24%) | 2 = Developing (25–49%) | 3 = Proficient (50–74%) | 4 = Excellent (75–100%)', W / 2, y + 10, { align: 'center' });
+
+  // Raw scores
+  y = heading('Section Raw Scores', y + 36);
+  const secs = [
+    ['Sec I: Induction', 23, s.s1, 's1'], ['Sec II: Credibility', 24, s.s2, 's2'],
+    ['Sec III: Deduction', 14, s.s3, 's3'], ['Sec IV: Assumption', 10, s.s4, 's4'],
+  ];
+  const rawRows = secs.map(([l, mx, sc, k]) => [l, mx, sc, Math.round(sc / mx * 100) + '%', means[k].toFixed(2), NORMS[k].mean.toFixed(2)]);
+  rawRows.push(['Total', 71, s.total, Math.round(s.total / 71 * 100) + '%', means.total.toFixed(2), NORMS.total.mean.toFixed(2)]);
+  const rawCols = [{ w: 130, align: 'left' }, { w: 44 }, { w: 62 }, { w: 62 }, { w: 54 }, { w: 54 }];
+  y = table({
+    x: ML + (CW - 406) / 2, y: y + 4, cols: rawCols,
+    header: ['Section', 'Max', 'Your Score', '% Correct', 'Class\nMean', 'Norm\nMean'], headH: 26, rowH: 20, fs: 8.5,
+    rows: rawRows, rowFill: r => r === 4 ? 'E8F4F8' : (r % 2 === 0 ? 'FFFFFF' : 'F5F5F5'), boldRow: r => r === 4,
+  });
+
+  // Norm comparison
+  y = heading('Comparison to National Norms', y + 28);
+  const zt = rptZ(s.total, NORMS.total.mean, NORMS.total.sd, N);
+  const normRows = [{ label: 'Overall Total (/71)', score: s.total, mean: NORMS.total.mean, sd: NORMS.total.sd, z: zt, bold: true }];
+  [['CT1 & CT4 (/24)', ct[0]], ['CT2 (/24)', ct[1]], ['CT3 (/10)', ct[2]], ['CT5 (/23)', ct[3]]].forEach(([l, c]) =>
+    normRows.push({ label: l, score: c.score, mean: c.norm.mean, sd: c.norm.sd, z: rptZ(c.score, c.norm.mean, c.norm.sd, N) }));
+  normRows.forEach(r => r.band = rptBand(r.z));
+  y = table({
+    x: ML, y: y + 4, cols: [{ w: 150, align: 'left' }, { w: 56 }, { w: 70 }, { w: 60 }, { w: 60 }, { w: 100 }],
+    header: ['Category', 'Your\nScore', 'Norm Mean', 'Norm SD', 'Z-Score', 'Band'], headH: 26, rowH: 20, fs: 8.5,
+    rows: normRows.map(r => [r.label, r.score, r.mean.toFixed(2), r.sd.toFixed(2), r.z.toFixed(2), r.band]),
+    rowFill: r => RPT.BAND_FILL[normRows[r].band], boldRow: r => !!normRows[r].bold,
+  });
+  y = wrap('Norm source: Cornell Critical Thinking Test Manual, 5th Ed., Table 4b (Undergraduate metasummary, Rights-Only). Z-scores use class N. Category norms: CT1&4 = Sec II; CT2 = Sec III+IV; CT3 = Sec IV; CT5 = Sec I.',
+           ML, y + 12, CW, 8.4, 6.6, 'italic', '8A8A8A');
+  wrap('Note: CT2 (Sec III+IV) and CT3 (Sec IV) share Section IV by Cornell test design — this is intentional. The four CT category scores therefore do not sum to the Overall Total; the Overall Total (/71) is the correct non-overlapping sum of all four sections.',
+       ML, y + 3, CW, 8.4, 6.6, 'italic', '8A8A8A');
+
+  // ---------- PAGE 2 ----------
+  function drawPage2(sc) {
+    let y = 38;
+    ct.forEach(c => {
+      const T = CT_TEXT[c.k], lf = RPT.LEVEL_FILL[c.lvl];
+      fill(RPT.NAVY); doc.rect(ML, y, CW, 18, 'F');
+      font('bold', 9.5); ink('FFFFFF'); doc.text(T.name, ML + 8, y + 12.5);
+      fill(lf); doc.rect(ML + CW - 84, y, 84, 18, 'F');
+      font('bold', 8.8); ink('1A1A1A');
+      doc.text(RPT.LEVEL_LABEL[c.lvl] + ' (' + c.lvl + ')', ML + CW - 42, y + 12.3, { align: 'center' });
+      y += 18 + 8 * sc;
+      y = wrap(T.desc, ML, y + 2, CW, 10.2 * sc, 8.2 * sc, 'normal', '1A1A1A') + 2 * sc;
+      y = wrap(T.ex, ML, y + 4 * sc, CW, 10 * sc, 8 * sc, 'italic', '333333') + 3 * sc;
+      // feedback box
+      font('normal', 8.4 * sc);
+      const fl = doc.splitTextToSize(T.fb[c.lvl], CW - 16);
+      const bh = fl.length * 10.4 * sc + 10 * sc;
+      fill(lf); doc.rect(ML, y + 2 * sc, CW, bh, 'F');
+      ink('1A1A1A');
+      fl.forEach((l, i) => doc.text(l, ML + 8, y + 2 * sc + 8 * sc + 7 + i * 10.4 * sc - 3 * sc));
+      y += bh + 10 * sc;
+      font('bold', 8.6 * sc); ink('1A1A1A'); doc.text('Ways to grow:', ML, y); y += 3 * sc;
+      T.grow[c.lvl].forEach(b => {
+        font('normal', 8.4 * sc);
+        const bl = doc.splitTextToSize(b, CW - 24);
+        bl.forEach((l, i) => { if (i === 0) doc.text('•', ML + 10, y + 9 * sc); doc.text(l, ML + 20, y + 9 * sc + i * 10.2 * sc); });
+        y += bl.length * 10.2 * sc + 1 * sc;
+      });
+      y += 10 * sc;
+    });
+    line('CCCCCC'); doc.setLineWidth(0.5); doc.line(ML, y - 2, ML + CW, y - 2);
+    font('italic', 7.6); ink('8A8A8A');
+    doc.text('Critical thinking is a learnable skill — these scores reflect where you are today, not where you can go.', W / 2, y + 11, { align: 'center' });
+    return y + 14;
+  }
+  doc.addPage();
+  let endY = drawPage2(1);
+  for (const sc of [0.94, 0.88, 0.82]) {
+    if (endY <= H - 30) break;
+    doc.deletePage(2); doc.addPage();
+    endY = drawPage2(sc);
+  }
+  return doc.output('arraybuffer');
+}
+
+async function downloadStudentPDFs() {
+  if (!currentStudents.length) return;
+  const g = window;
+  if (!g.jspdf || !g.JSZip) { alert('The PDF libraries did not load (an internet connection is needed). Please reconnect and reload.'); return; }
+  const btn = document.getElementById('btn-pdfs');
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Building PDFs…'; }
+  try {
+    const ctx = { n: currentStats.n, means: currentStats.means, norms: SE.NORMS, label: rptCourseLabel(currentMeta) };
+    const zip = new g.JSZip();
+    const list = currentStudents.slice().sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+    list.forEach(s => zip.file('CT_Report_' + s.id + '.pdf', buildStudentPDFBytes(s, ctx)));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    rptDownload(blob, rptBaseName(currentMeta) + '_CT_Student_Reports.zip');
+  } catch (e) {
+    alert('Could not build the PDFs: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  ROSTER WORKBOOK  (3 sheets, matches the BIO 116 roster example)
+// ══════════════════════════════════════════════════════════════════════════════
+function buildRosterWorkbook(students, meta, NORMS) {
+  const EJ = (typeof window !== 'undefined' ? window : globalThis).ExcelJS;
+  const wb = new EJ.Workbook();
+  const N = students.length;
+  const keys = ['s1', 's2', 's3', 's4', 'total'];
+  const mean = k => students.reduce((a, s) => a + s[k], 0) / N;
+  const sd = k => { if (N < 2) return 0; const m = mean(k); return Math.sqrt(students.reduce((a, s) => a + (s[k] - m) ** 2, 0) / (N - 1)); };
+  const list = students.slice().sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+  const idv = v => (/^\d+$/.test(String(v)) && String(v).length < 16) ? Number(v) : String(v);
+  const title = rptCourseLabel(meta) || 'Course';
+
+  const solid = h => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + h } });
+  const F = (o = {}) => ({ name: 'Calibri', size: o.size || 11, bold: !!o.bold, color: { argb: 'FF' + (o.color || '000000') } });
+  const CEN = wrap => ({ horizontal: 'center', vertical: 'middle', wrapText: !!wrap });
+  const LEFT = { horizontal: 'left', vertical: 'middle' };
+  const GREY = 'D9D9D9', GOLD = 'C9A84C';
+  const put = (ws, r, c, v, o = {}) => {
+    const cell = ws.getCell(r, c);
+    cell.value = v;
+    if (o.fill) cell.fill = solid(o.fill);
+    cell.font = F(o); cell.alignment = o.align || (c === 1 ? LEFT : CEN(o.wrap));
+    return cell;
+  };
+  const banner = (ws, row, lastCol, text, o) => {
+    ws.mergeCells(row, 1, row, lastCol);
+    put(ws, row, 1, text, { ...o, align: CEN(o.wrap) });
+  };
+  const footnote = (ws, row, lastCol, text) => {
+    ws.mergeCells(row, 1, row, lastCol);
+    const c = ws.getCell(row, 1); c.value = text; c.font = F({ size: 9 }); c.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    ws.getRow(row).height = 28;
+  };
+  const rub = p => rptLevel(p);
+
+  // ── Sheet 1 ──
+  const w1 = wb.addWorksheet('Raw Scores Roster');
+  banner(w1, 1, 6, title + ' — Roster', { fill: '1F3864', bold: true, size: 14, color: 'FFFFFF' }); w1.getRow(1).height = 25;
+  banner(w1, 2, 6, 'Cornell Critical Thinking Test Level X — Raw Section Scores', { fill: 'BDD7EE', size: 10 }); w1.getRow(2).height = 18;
+  ['Student ID', 'Sec I\nInduction\n(Q3-25)\n/23', 'Sec II\nCredibility\n(Q27-50)\n/24', 'Sec III\nDeduction\n(Q52-65)\n/14', 'Sec IV\nAssumption\n(Q67-76)\n/10', 'Total\n/71']
+    .forEach((h, i) => put(w1, 3, i + 1, h, { fill: '17375E', bold: true, size: 10, color: 'FFFFFF', wrap: true, align: CEN(true) }));
+  w1.getRow(3).height = 60;
+  list.forEach((s, i) => {
+    const bg = i % 2 === 0 ? GREY : 'FFFFFF';
+    put(w1, i + 4, 1, idv(s.id), { fill: bg });
+    keys.forEach((k, j) => put(w1, i + 4, j + 2, s[k], { fill: bg }));
+  });
+  let last = N + 3; w1.getRow(last + 1).height = 6;
+  let mr = last + 2;
+  put(w1, mr, 1, 'Class Mean', { fill: GOLD, bold: true });
+  keys.forEach((k, j) => put(w1, mr, j + 2, Math.round(mean(k) * 100) / 100, { fill: GOLD, bold: true }));
+  put(w1, mr + 1, 1, 'Class SD', { fill: GOLD, bold: true });
+  keys.forEach((k, j) => put(w1, mr + 1, j + 2, Math.round(sd(k) * 100) / 100, { fill: GOLD, bold: true }));
+  put(w1, mr + 2, 1, 'N = ' + N, { fill: GREY, bold: true });
+  footnote(w1, mr + 4, 6, 'Note: Section max items — Sec I: 23, Sec II: 24, Sec III: 14, Sec IV: 10, Total: 71');
+  w1.getColumn(1).width = 14; for (let c = 2; c <= 6; c++) w1.getColumn(c).width = 13;
+
+  // ── Sheet 2 ──
+  const w2 = wb.addWorksheet('CT Category Scores');
+  banner(w2, 1, 9, title + ' — CT Category Scores (1–4 Scale)', { fill: '1F3864', bold: true, size: 14, color: 'FFFFFF' }); w2.getRow(1).height = 25;
+  banner(w2, 2, 9, 'Scale: 0–24.99% = 1  |  25–49.99% = 2  |  50–74.99% = 3  |  75–100% = 4', { fill: 'BDD7EE', size: 10 }); w2.getRow(2).height = 18;
+  put(w2, 3, 1, 'Student ID', { fill: '1F3864', bold: true, size: 9, color: 'FFFFFF', wrap: true, align: CEN(true) });
+  [['1F4E79', 'CT1&4\nExplanation\nof Issues\n(Q27-50)\n%'], ['1F4E79', 'CT1&4\nScore\n(1-4)'],
+   ['2E7532', 'CT2\nEvidence\n(Q52-76)\n%'], ['2E7532', 'CT2\nScore\n(1-4)'],
+   ['7030A0', 'CT3\nContext &\nAssumptions\n(Q67-76)\n%'], ['7030A0', 'CT3\nScore\n(1-4)'],
+   ['C55A11', 'CT5\nConclusions\n(Q3-25)\n%'], ['C55A11', 'CT5\nScore\n(1-4)']]
+    .forEach(([col, h], i) => put(w2, 3, i + 2, h, { fill: col, bold: true, size: 9, color: 'FFFFFF', wrap: true, align: CEN(true) }));
+  w2.getRow(3).height = 72;
+  const sums = [0, 0, 0, 0, 0, 0, 0, 0];
+  list.forEach((s, i) => {
+    const bg = i % 2 === 0 ? GREY : 'FFFFFF';
+    const p = rptCtProfile(s);
+    put(w2, i + 4, 1, idv(s.id), { fill: bg });
+    p.forEach((c, j) => {
+      put(w2, i + 4, 2 + j * 2, c.pct, { fill: bg });
+      put(w2, i + 4, 3 + j * 2, c.lvl, { fill: RPT.LEVEL_FILL[c.lvl], bold: true });
+      sums[j * 2] += c.pct; sums[j * 2 + 1] += c.lvl;
+    });
+  });
+  mr = N + 5;
+  put(w2, mr, 1, 'Class Mean %', { fill: GOLD, bold: true });
+  sums.forEach((v, j) => put(w2, mr, j + 2, Math.round(v / N * (j % 2 ? 100 : 10)) / (j % 2 ? 100 : 10), { fill: GOLD, bold: true }));
+  footnote(w2, mr + 2, 9, "Note: CT1 (Explanation of Issues) and CT4 (Student's Position) are assessed together via Sec II (Credibility, Q27-50). CT2 (Evidence) = Sec III + Sec IV combined (Q52-76). CT3 (Context & Assumptions) = Sec IV (Q67-76). CT5 (Conclusions) = Sec I (Q3-25).");
+  w2.getColumn(1).width = 14; for (let c = 2; c <= 9; c++) w2.getColumn(c).width = 11;
+
+  // ── Sheet 3 ──
+  const w3 = wb.addWorksheet('Norm Comparison');
+  banner(w3, 1, 8, title + ' — Norm Comparison', { fill: NAVY_HEX(), bold: true, size: 11, color: 'FFFFFF', wrap: true }); w3.getRow(1).height = 25;
+  banner(w3, 2, 8, 'Cornell Manual 5th Ed. Table 4b — UG Metasummary Norms (Rights-Only Scoring)', { fill: '146987', size: 10, color: 'FFFFFF' }); w3.getRow(2).height = 18;
+  ['Section', 'Class\nMean', 'Class\nSD', 'Norm\nMean', 'Norm\nSD', 'N', 'Z-Score', 'Interpretation']
+    .forEach((h, i) => put(w3, 3, i + 1, h, { fill: '146987', bold: true, size: 10, color: 'FFFFFF', wrap: true, align: CEN(true) }));
+  w3.getRow(3).height = 40;
+  [['Sec I — Induction (Q3-25)', 's1'], ['Sec II — Credibility (Q27-50)', 's2'], ['Sec III — Deduction (Q52-65)', 's3'],
+   ['Sec IV — Assumption (Q67-76)', 's4'], ['Total Score', 'total']].forEach(([label, k], i) => {
+    const bg = i % 2 === 0 ? GREY : 'FFFFFF';
+    const z = rptZ(mean(k), NORMS[k].mean, NORMS[k].sd, N), band = rptBand(z);
+    const vals = [label, Math.round(mean(k) * 100) / 100, Math.round(sd(k) * 100) / 100, NORMS[k].mean, NORMS[k].sd, N, rptZfmt(z), band];
+    vals.forEach((v, c) => put(w3, 4 + i, c + 1, v, { fill: c === 6 ? (z >= 0.5 ? 'C6EFCE' : z < -1.5 ? 'FFDEDE' : z < -0.5 ? 'FFF2CC' : 'FFFFFF') : bg, size: 10, align: (c === 0 || c === 7) ? LEFT : CEN(false) }));
+  });
+  footnote(w3, 10, 8, 'Z-Score = (Class Mean − Norm Mean) / (Norm SD / √N). Bands: Well Above ≥+1.5, Above +0.5 to +1.49, At Norm −0.49 to +0.49, Below −0.5 to −1.49, Well Below ≤−1.5.');
+  w3.getColumn(1).width = 30; for (let c = 2; c <= 7; c++) w3.getColumn(c).width = 11; w3.getColumn(8).width = 20;
+  return wb;
+}
+function NAVY_HEX() { return RPT.NAVY; }
+
+async function downloadRoster() {
+  if (!currentStudents.length) return;
+  if (!window.ExcelJS) { alert('The Excel library did not load (an internet connection is needed). Please reconnect and reload.'); return; }
+  try {
+    const wb = buildRosterWorkbook(currentStudents, currentMeta, SE.NORMS);
+    const buf = await wb.xlsx.writeBuffer();
+    rptDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+                rptBaseName(currentMeta) + '_Roster.xlsx');
+  } catch (e) { alert('Could not build the roster: ' + e.message); }
 }
 
 </script>
