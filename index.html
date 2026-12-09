@@ -469,6 +469,7 @@ function parseCanvas(text) {
   if (rows.length < 2) throw new Error('CSV appears empty.');
 
   const header = rows[0];
+  const sisCol = header.findIndex(h => h.trim() === 'SISID');
 
   // Locate ItemID columns
   const itemPositions = []; // [ {idCol, epCol} ]
@@ -487,7 +488,7 @@ function parseCanvas(text) {
     const row = rows[r];
     if (!row.some(c => c.trim())) continue;
 
-    const sid = row[1]?.trim();
+    const sid = (sisCol >= 0 ? row[sisCol]?.trim() : '') || row[1]?.trim();
     if (!sid) continue;
 
     // Read item scores (0 or 1)
@@ -587,24 +588,30 @@ function classStats(students) {
 
 // ── Generic CSV parser ────────────────────────────────────────────────────────
 function csvParse(text) {
-  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  return lines.map(line => {
-    const cells = [];
-    let cur = '', inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
+  // Quote-aware over the WHOLE text so quoted fields may contain line breaks
+  // (Canvas question_text does). Splitting on newlines first creates phantom rows.
+  text = text.replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [], cur = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
       if (ch === '"') {
-        if (inQ && line[i+1] === '"') { cur += '"'; i++; }
-        else inQ = !inQ;
-      } else if (ch === ',' && !inQ) {
-        cells.push(cur); cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    cells.push(cur);
-    return cells;
-  });
+        if (text[i+1] === '"') { cur += '"'; i++; }
+        else inQ = false;
+      } else cur += ch;
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ',') {
+      row.push(cur); cur = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i+1] === '\n') i++;
+      row.push(cur); cur = '';
+      rows.push(row); row = [];
+    } else cur += ch;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows;
 }
 
 // Export to window for app.js
